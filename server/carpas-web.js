@@ -215,7 +215,7 @@ app.patch("/api/integracion/reportes/:id", async (req, res) => {
             if (!before.exists) return null;
             const old = before.data();
             const carpaId = normalizeCarpaId(old.carpaId);
-            if (!carpaId || carpaId !== old.carpaId) throw new Error("Carpa inválida");
+            if (!carpaId) throw new Error("Carpa inválida");
             const reports = await tx.get(db.collection("carpasReportes").where("carpaId","==",carpaId));
             const now = new Date().toISOString();
             const changes = { ...patch, updatedAt: now };
