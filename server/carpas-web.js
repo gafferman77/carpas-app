@@ -167,5 +167,35 @@ app.patch("/api/reportes/:reportId", async (req, res) => {
         res.json({ ok: true, carpaId, hasPending: anyPending });
     } catch (error) { console.error("[report-update]", error); res.status(500).json({ error: "No se pudo actualizar el reporte" }); }
 });
+
+app.get("/api/taller/estadisticas/:year", async (req, res) => {
+    const year = Number(req.params.year);
+    if (!Number.isInteger(year) || year < 2000 || year > 2100) return res.status(400).json({error:"Año inválido"});
+    try {
+        const db = await ensureDb();
+        const snap = await db.collection("carpasReportes").select("carpaId","estado","closedAt","updatedAt","cierreGeneralV11").get();
+        const exact = new Set(), estimated = new Set();
+        let confirmed = 0, approximate = 0, excluded = 0, undated = 0;
+        const inYear = value => {
+            const d = new Date(dateValue(value));
+            return Number.isFinite(d.getTime()) && new Intl.DateTimeFormat("en",{year:"numeric",timeZone:"America/Argentina/Buenos_Aires"}).format(d) === String(year);
+        };
+        for (const doc of snap.docs) {
+            const r = doc.data();
+            if (r.estado !== "reparada") continue;
+            if (r.cierreGeneralV11) { excluded++; continue; }
+            const id = normalizeCarpaId(r.carpaId);
+            if (!id) { undated++; continue; }
+            if (r.closedAt) { if (inYear(r.closedAt)) { confirmed++; exact.add(id); } }
+            else if (r.updatedAt) { if (inYear(r.updatedAt)) { approximate++; estimated.add(id); } }
+            else undated++;
+        }
+        const result = { year, carpasConFechaCierre:exact.size, reparacionesConFechaCierre:confirmed, reparacionesConFechaActualizacion:approximate, carpasEstimadas:new Set([...exact,...estimated]).size, cierresAdministrativosExcluidos:excluded, registrosSinFechaOId:undated, criterio:"updatedAt es aproximado, no prueba fecha de reparación" };
+        console.log("[carpas-estadisticas]", JSON.stringify(result));
+        res.setHeader("Cache-Control","no-store");
+        res.json(result);
+    } catch (error) { console.error("[carpas-estadisticas-error]", error); res.status(500).json({error:"No se pudo calcular"}); }
+});
+
 if (require.main === module) app.listen(PORT, () => console.log(`[carpas] http://localhost:${PORT}`));
 module.exports = { app, normalizeCarpaId, isPending };
