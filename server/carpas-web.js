@@ -167,5 +167,71 @@ app.patch("/api/reportes/:reportId", async (req, res) => {
         res.json({ ok: true, carpaId, hasPending: anyPending });
     } catch (error) { console.error("[report-update]", error); res.status(500).json({ error: "No se pudo actualizar el reporte" }); }
 });
+
+/* Independent authenticated integration; disabled until a secret is configured. */
+const crypto = require("crypto");
+function integrationAuth(req, res, next) {
+    const secret = process.env.CHATGPT_CARPAS_TOKEN || "";
+    const supplied = String(req.headers.authorization || "");
+    const expected = "Bearer " + secret;
+    res.setHeader("Cache-Control", "no-store");
+    if (secret.length < 32) return res.status(503).json({ error: "Integración no configurada" });
+    const digest = (s) => crypto.createHash("sha256").update(s).digest();
+    if (!crypto.timingSafeEqual(digest(supplied), digest(expected))) return res.status(401).json({ error: "Acceso inválido" });
+    next();
+}
+app.use("/api/integracion", integrationAuth);
+app.get("/api/integracion/reportes", async (req, res) => {
+    try {
+        const db = await ensureDb();
+        let q = db.collection("carpasReportes").orderBy(admin.firestore.FieldPath.documentId()).limit(101);
+        if (req.query.cursor) q = q.startAfter(String(req.query.cursor));
+        const snap = await q.get();
+        const docs = snap.docs.slice(0, 100);
+        const reportes = docs.map(doc => {
+            const { foto, ...data } = doc.data();
+            return { ...data, id: doc.id };
+        });
+        res.json({ reportes, nextCursor: snap.size > 100 ? docs[99].id : null });
+    } catch (error) { console.error("[integration-list]", error); res.status(500).json({ error: "Error de consulta" }); }
+});
+app.patch("/api/integracion/reportes/:id", async (req, res) => {
+    const id = String(req.params.id);
+    if (!/^[a-zA-Z0-9_-]{1,160}$/.test(id)) return res.status(400).json({ error: "ID inválido" });
+    const body = req.body || {};
+    const allowed = { estado: ["pendiente","en_reparacion","reparada","baja"], destino: ["taller/estanteria","campo","desguase"], prioridad: ["normal","urgente"] };
+    const patch = {};
+    for (const [key, value] of Object.entries(body)) {
+        if (Object.prototype.hasOwnProperty.call(allowed, key) && allowed[key].includes(value)) patch[key] = value;
+        else if (["detalle","tallerNota"].includes(key) && typeof value === "string" && value.length <= 1000) patch[key] = value.trim();
+        else return res.status(400).json({ error: "Campo o valor inválido" });
+    }
+    if (!Object.keys(patch).length) return res.status(400).json({ error: "Sin cambios" });
+    try {
+        const db = await ensureDb();
+        const ref = db.collection("carpasReportes").doc(id);
+        const result = await db.runTransaction(async tx => {
+            const before = await tx.get(ref);
+            if (!before.exists) return null;
+            const old = before.data();
+            const carpaId = normalizeCarpaId(old.carpaId);
+            if (!carpaId || carpaId !== old.carpaId) throw new Error("Carpa inválida");
+            const reports = await tx.get(db.collection("carpasReportes").where("carpaId","==",carpaId));
+            const now = new Date().toISOString();
+            const changes = { ...patch, updatedAt: now };
+            if (patch.estado === "reparada" && old.estado !== "reparada") changes.closedAt = now;
+            const hasPending = reports.docs.some(d => isPending(d.id === id ? { ...d.data(), ...changes } : d.data()));
+            const previous = {};
+            for (const key of Object.keys(changes)) previous[key] = old[key] === undefined ? null : old[key];
+            tx.update(ref, changes);
+            tx.set(db.collection("carpas").doc(carpaId), { carpaId, hasPending, updatedAt: now }, { merge: true });
+            tx.set(db.collection("carpasIntegracionAuditoria").doc(), { reportId: id, carpaId, previous, changes, createdAt: now, source: "integration" });
+            return { id, carpaId, hasPending };
+        });
+        if (!result) return res.status(404).json({ error: "Reporte inexistente" });
+        res.json({ ok: true, ...result });
+    } catch (error) { console.error("[integration-update]", error); res.status(500).json({ error: "Error de edición" }); }
+});
+
 if (require.main === module) app.listen(PORT, () => console.log(`[carpas] http://localhost:${PORT}`));
 module.exports = { app, normalizeCarpaId, isPending };
