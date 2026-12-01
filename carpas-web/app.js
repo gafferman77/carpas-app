@@ -113,23 +113,25 @@
     return canvas.toDataURL("image/jpeg", 0.68);
   }
   $("#sendReportBtn").onclick = async () => {
-    const btn = $("#sendReportBtn"); const body = { role: state.role, key: state.key, problemas: $$("[data-problem].selected").map(x => x.dataset.problem), puntos: $$("[data-point].selected").map(x => x.dataset.point), detalle: $("#detalle").value.trim(), foto: state.foto };
+    const match = $('input[name="bagMatch"]:checked'); if (!match) return message($("#atpMsg"), "Indicá si coincide la bolsa con la carpa.", "error");
+    const btn = $("#sendReportBtn"); const body = { bolsaCoincide: match.value === "yes", role: state.role, key: state.key, problemas: $$("[data-problem].selected").map(x => x.dataset.problem), puntos: $$("[data-point].selected").map(x => x.dataset.point), detalle: $("#detalle").value.trim(), foto: state.foto };
     btn.disabled = true; btn.textContent = "Enviando…"; const data = await api(`/api/carpas/${state.carpaId}/reportes`, json("POST", body)); btn.disabled = false; btn.textContent = "Enviar al taller";
     if (data.error) return message($("#atpMsg"), data.error, "error");
     $("#atpView").innerHTML = `<div class="panel success-card"><span class="check">✓</span><h2>Reporte enviado</h2><p>El taller ya puede ver el parte de <strong>${data.carpaId}</strong> en su lista de pendientes.</p><button class="primary" id="finishBtn">Finalizar</button></div>`;
     $("#finishBtn").onclick = goHome;
   };
 
-  $("#refreshBtn").onclick = () => { loadPending(); const visible = $("#workshopHistoryPane").classList.contains("hidden") ? "" : "history"; if (visible) loadAllHistory(); };
+  $("#refreshBtn").onclick = () => { loadPending(); const visible = $("#workshopHistoryPane").classList.contains("hidden") ? "" : "history"; if (visible) loadAllHistory(); if (!$("#workshopInformePane").classList.contains("hidden")) loadInforme(); };
   $("#tallerSearchBtn").onclick = () => useSearch($("#tallerSearch"), $("#tallerSearchMsg"), loadCarpaSearch);
   $("#tallerSearch").addEventListener("keydown", e => { if (e.key === "Enter") $("#tallerSearchBtn").click(); });
   $$("[data-workshop]").forEach(btn => btn.onclick = () => selectWorkshopPane(btn.dataset.workshop));
   $$(".workshop-back").forEach(btn => btn.onclick = () => selectWorkshopPane("home"));
   function selectWorkshopPane(section) {
-    const map = { home: "workshopHomePane", search: "workshopSearchPane", history: "workshopHistoryPane", poles: "workshopPolesPane" };
+    const map = { home: "workshopHomePane", search: "workshopSearchPane", history: "workshopHistoryPane", poles: "workshopPolesPane", informe: "workshopInformePane" };
     $$(".workshop-pane").forEach(pane => pane.classList.toggle("hidden", pane.id !== map[section]));
     $$("[data-workshop]").forEach(btn => btn.classList.toggle("active", btn.dataset.workshop === section));
     if (section === "history") loadAllHistory();
+    if (section === "informe") loadInforme();
     if (section === "search") setTimeout(() => $("#tallerSearch").focus(), 50);
     scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -181,9 +183,6 @@
   }
   async function openWorkshop() {
     document.body.dataset.mode = "taller"; $("#logoutBtn").classList.remove("hidden"); show("tallerView"); selectWorkshopPane("home");
-    const reset = await api("/api/taller/inicializar", json("POST", { role: "TALLER", key: state.key }));
-    if (reset.error) message($("#baselineMsg"), reset.error, "error");
-    else if (!reset.alreadyDone && reset.updated) message($("#baselineMsg"), `${reset.updated} reportes anteriores quedaron guardados en el historial.`, "success");
     loadPending();
   }
   async function loadPending() {
@@ -215,15 +214,30 @@
       $(".report-carpa", node).textContent = report.carpaId; $("time", node).textContent = formatDate(report.createdAt); $(".status", node).textContent = status.replace("_", " "); $(".status", node).classList.add(status);
       const tags = [...(report.problemas || [])]; if (report.prioridad === "urgente") tags.unshift("⚠ urgente"); $(".tags", node).innerHTML = tags.map(t => `<span class="tag">${escapeHtml(t)}</span>`).join("");
       $(".detail", node).textContent = report.detalle || "Sin observaciones."; $(".zones", node).textContent = `Zonas: ${(report.puntos || report.partes || []).map(pointLabel).join(", ") || "sin marcar"}${report.reportadoPor ? ` · Reportó: ${report.reportadoPor}` : ""}`;
+      $(".bag-status", node).textContent = report.bolsaCoincide === true ? "Bolsa y carpa coinciden" : report.bolsaCoincide === false ? "IMPORTANTE: bolsa y carpa NO coinciden" : "Coincidencia de bolsa sin registrar";
+      $(".bag-status", node).classList.toggle("bag-warning", report.bolsaCoincide === false);
       if (report.foto) { $(".report-photo", node).src = report.foto; $(".report-photo", node).classList.remove("hidden"); }
       $(".shop-priority", node).value = report.prioridad || "normal"; $(".state", node).value = status; $(".destination", node).value = report.destino || "taller/estanteria"; $(".shop-note", node).value = report.tallerNota || "";
       $(".save", node).onclick = async e => { const button = e.currentTarget; button.disabled = true; const result = await api(`/api/reportes/${encodeURIComponent(report.id)}`, json("PATCH", { role: "TALLER", key: state.key, prioridad: $(".shop-priority", article).value, estado: $(".state", article).value, destino: $(".destination", article).value, tallerNota: $(".shop-note", article).value })); button.disabled = false; if (result.error) return message($(".save-msg", article), result.error, "error"); message($(".save-msg", article), "Cambios guardados.", "success"); loadPending(); if (state.historyCarpa) loadCarpaSearch(state.historyCarpa); };
       container.appendChild(node);
     });
   }
-  function pointLabel(p) { const m = String(p).match(/^(sobretecho|cuerpo)_p(\d+)$/); if (!m) return p; if (m[1] === "cuerpo" && m[2] === "7") return "Cierre"; return `${m[1] === "cuerpo" ? "Cuerpo" : "Sobretecho"} P${m[2]}`; }
+  function pointLabel(p) { const m = String(p).match(/^(sobretecho|cuerpo)_p(\d+)$/); if (!m) return p; if (m[1] === "cuerpo" && m[2] === "6") return "Cierre vertical (6)"; if (m[1] === "cuerpo" && m[2] === "7") return "Cierre (C)"; return `${m[1] === "cuerpo" ? "Cuerpo" : "Sobretecho"} P${m[2]}`; }
   function formatDate(value) { if (!value) return "Sin fecha"; const d = new Date(value); return Number.isNaN(d.getTime()) ? value : d.toLocaleString("es-AR", { dateStyle: "short", timeStyle: "short" }); }
   function escapeHtml(value) { return String(value || "").replace(/[&<>'"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" }[c])); }
+  async function loadInforme() {
+    const out = $("#informeResult");
+    $("#informePrint").disabled = true;
+    out.textContent = "Calculando trabajos realizados…";
+    const q = new URLSearchParams({role:"TALLER",key:state.key,from:$("#informeFrom").value,to:$("#informeTo").value});
+    const data = await api("/api/taller/informe?"+q);
+    if(data.error) {out.textContent=data.error;return;}
+    const labels={cierres:"Cierres",costuras:"Costuras",sobretechos:"Sobretechos",pisos:"Pisos",anclajes:"Anclajes y refuerzos",otros:"Otros"};
+    out.innerHTML = '<div class="informe-total"><span>CARPAS COMPLETAMENTE REPARADAS</span><strong>'+Number(data.carpas)+'</strong></div><h3>Detalle de reparaciones</h3><dl class="informe-counts">'+Object.entries(labels).map(([k,label])=>'<div><dt>'+label+'</dt><dd>'+Number(data.counts[k]||0)+'</dd></div>').join("")+'</dl><p>Reportes reparados: '+Number(data.reportes)+'</p><p class="muted">'+escapeHtml(data.criterio)+'</p><p class="muted">Reportes con fecha estimada: '+Number(data.estimated)+' · Sin fecha excluidos del período: '+Number(data.undated)+'</p>';
+    $("#informePrint").disabled=false;
+  }
+  $("#informeRefresh").onclick=loadInforme;
+  $("#informePrint").onclick=()=>window.print();
   buildPoleLibrary();
   if (location.pathname === "/taller") begin("TALLER");
   else if (state.carpaId) begin("ATP");
