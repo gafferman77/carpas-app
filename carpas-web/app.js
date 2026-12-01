@@ -85,14 +85,14 @@
   $$("[data-problem], [data-point]").forEach(btn => btn.onclick = () => {
     btn.classList.toggle("selected");
     if (btn.dataset.point) {
-      $("[data-ref-point]").filter(el=>el.dataset.refPoint===btn.dataset.point).forEach(el=>{el.classList.toggle("selected",btn.classList.contains("selected"));el.setAttribute("aria-pressed",String(btn.classList.contains("selected")));});
+      $$("[data-ref-point]").filter(el=>el.dataset.refPoint===btn.dataset.point).forEach(el=>{el.classList.toggle("selected",btn.classList.contains("selected"));el.setAttribute("aria-pressed",String(btn.classList.contains("selected")));});
     }
     if (btn.dataset.problem) {
       const count = $$("[data-problem].selected").length;
       $("#problemCount").textContent = count ? `${count} seleccionado${count === 1 ? "" : "s"}` : "Ninguno seleccionado";
     }
   });
-  $("[data-ref-point]").forEach(btn=>{btn.setAttribute("aria-pressed","false");btn.onclick=()=>{const point=$("[data-point]").find(el=>el.dataset.point===btn.dataset.refPoint);if(point)point.click();};});
+  $$("[data-ref-point]").forEach(btn=>{btn.setAttribute("aria-pressed","false");btn.onclick=()=>{const point=$$("[data-point]").find(el=>el.dataset.point===btn.dataset.refPoint);if(point)point.click();};});
   const referenceCatalog=[["01","Ojal del sobretecho"],["02","Viento principal"],["04","Anclaje"],["05","Cierre vertical"],["06","Anclaje superior"],["07","Cierre vertical"],["08","Ojal delantero / trasero"],["09","Anclaje inferior · piso"]];
   function renderWorkshopReferences(node,report){
     const points=[...(report.puntos||[]),...(report.partes||[])];
@@ -131,7 +131,7 @@
     btn.disabled = true; btn.textContent = "Enviando…"; const data = await api(`/api/carpas/${state.carpaId}/reportes`, json("POST", body)); btn.disabled = false; btn.textContent = "Enviar al taller";
     if (data.error) return message($("#atpMsg"), data.error, "error");
     $("#atpView").innerHTML = `<div class="panel success-card"><span class="check">✓</span><h2>Reporte enviado</h2><p>El taller ya puede ver el parte de <strong>${data.carpaId}</strong> en su lista de pendientes.</p><button class="primary" id="finishBtn">Finalizar</button></div>`;
-    $("#finishBtn").onclick = goHome;
+    $("#finishBtn").onclick = () => location.assign("/");
   };
 
   $("#refreshBtn").onclick = () => { loadPending(); const visible = $("#workshopHistoryPane").classList.contains("hidden") ? "" : "history"; if (visible) loadAllHistory(); if (!$("#workshopInformePane").classList.contains("hidden")) loadInforme(); };
