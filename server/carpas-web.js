@@ -90,14 +90,15 @@ app.post("/api/carpas/:rawId/reportes", async (req, res) => {
     const puntos = cleanList(req.body.puntos, /^(sobretecho|cuerpo)_p\d+$/);
     const problemas = cleanList(req.body.problemas, /^(rotura|costura|cierre|piso|estructura|faltante|otro)$/);
     const detalle = cleanString(req.body.detalle);
-    const foto = String(req.body.foto || "");
+    const fotos = Array.isArray(req.body.fotos) ? req.body.fotos : (req.body.foto ? [req.body.foto] : []);
+    const foto = fotos[0] || "";
     const bolsaCoincide = typeof req.body.bolsaCoincide === "boolean" ? req.body.bolsaCoincide : null;
     if (!carpaId) return res.status(400).json({ error: "Carpa inválida" });
-    if (foto && (!/^data:image\/jpeg;base64,[a-z0-9+/=]+$/i.test(foto) || foto.length > 700000)) return res.status(400).json({ error: "La foto es demasiado grande o no es válida" });
+    if (fotos.length > 5 || fotos.some(v => typeof v !== "string" || !/^data:image\/jpeg;base64,[a-z0-9+/=]+$/i.test(v) || v.length > 150000) || fotos.reduce((n,v)=>n+v.length,0)>750000) return res.status(400).json({ error: "La foto es demasiado grande o no es válida" });
     if (!puntos.length && !problemas.length && !detalle && !foto) return res.status(400).json({ error: "Marcá un daño, agregá una foto o escribí una observación" });
     try {
         const db = await ensureDb(); const now = new Date().toISOString();
-        const ref = await db.collection("carpasReportes").add({ carpaId, puntos, partes: puntos, problemas, detalle, foto, bolsaCoincide, prioridad: "normal", estado: "pendiente", destino: "taller/estanteria", tallerNota: "", createdAt: now, updatedAt: now });
+        const ref = await db.collection("carpasReportes").add({ carpaId, puntos, partes: puntos, problemas, detalle, fotos, bolsaCoincide, prioridad: "normal", estado: "pendiente", destino: "taller/estanteria", tallerNota: "", createdAt: now, updatedAt: now });
         await db.collection("carpas").doc(carpaId).set({ carpaId, updatedAt: now, hasPending: true }, { merge: true });
         res.json({ ok: true, reporteId: ref.id, carpaId });
     } catch (error) { console.error("[report-create]", error); res.status(500).json({ error: "No se pudo guardar el reporte" }); }
