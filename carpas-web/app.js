@@ -126,8 +126,9 @@
     }finally{URL.revokeObjectURL(url);}
   }
   $("#sendReportBtn").onclick = async () => {
-    const match = $('input[name="bagMatch"]:checked'); if (!match) return message($("#atpMsg"), "Indicá si coincide la bolsa con la carpa.", "error");
-    const btn = $("#sendReportBtn"); const body = { bolsaCoincide: match.value === "yes", role: state.role, key: state.key, problemas: $$("[data-problem].selected").map(x => x.dataset.problem), puntos: $$("[data-point].selected").map(x => x.dataset.point), detalle: $("#detalle").value.trim(), fotos: state.fotos };
+    // La advertencia es informativa; no se exige confirmación en esta etapa.
+    const match = $('input[name="bagMatch"]:checked');
+    const btn = $("#sendReportBtn"); const body = { bolsaCoincide: match ? match.value === "yes" : null, role: state.role, key: state.key, problemas: $$("[data-problem].selected").map(x => x.dataset.problem), puntos: $$("[data-point].selected").map(x => x.dataset.point), detalle: $("#detalle").value.trim(), fotos: state.fotos };
     btn.disabled = true; btn.textContent = "Enviando…"; const data = await api(`/api/carpas/${state.carpaId}/reportes`, json("POST", body)); btn.disabled = false; btn.textContent = "Enviar al taller";
     if (data.error) return message($("#atpMsg"), data.error, "error");
     $("#atpView").innerHTML = `<div class="panel success-card"><span class="check">✓</span><h2>Reporte enviado</h2><p>El taller ya puede ver el parte de <strong>${data.carpaId}</strong> en su lista de pendientes.</p><button class="primary" id="finishBtn">Finalizar</button></div>`;
