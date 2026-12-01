@@ -187,6 +187,12 @@ app.get("/api/taller/informe", async (req, res) => {
     try {
         const snap = await (await ensureDb()).collection("carpasReportes").select("carpaId","estado","destino","closedAt","updatedAt","cierreGeneralV11","problemas","puntos","partes","detalle","tallerNota").get();
         const rows = snap.docs.map(d=>d.data());
+        // Manual statistical baseline agreed with Taller on 2026-12-01.
+        // Historical records are preserved; only confirmed later completions increment the baseline.
+        const baselineCutoff = "2026-12-01T21:42:19Z";
+        const subsequent = rows.filter(r => r.estado === "reparada" && !r.cierreGeneralV11 && normalizeCarpaId(r.carpaId) && new Date(dateValue(r.closedAt)).getTime() > Date.parse(baselineCutoff));
+        const subsequent2026 = subsequent.filter(r => new Intl.DateTimeFormat("en",{year:"numeric",timeZone:"America/Argentina/Buenos_Aires"}).format(new Date(dateValue(r.closedAt))) === "2026").length;
+        const ajuste = {historico:129+subsequent.length, anual2026:67+subsequent2026, baseHistorica:129, base2026:67, descuentoHistorico:100, corte:baselineCutoff};
         const blocked = new Set(rows.filter(r=>isPending(r)||r.estado==="baja").map(r=>normalizeCarpaId(r.carpaId)));
         const ids = new Set(); let total=0, estimated=0, undated=0;
         const counts = {cierres:0,costuras:0,sobretechos:0,pisos:0,anclajes:0,otros:0};
@@ -206,7 +212,7 @@ app.get("/api/taller/informe", async (req, res) => {
             if(!Object.values(flags).some(Boolean)) counts.otros++;
         }
         res.setHeader("Cache-Control","no-store");
-        res.json({carpas:ids.size,reportes:total,counts,estimated,undated,criterio:"Carpas únicas sin trabajos abiertos ni bajas; categorías por reporte reparado, no por cantidad exacta de piezas. Fechas históricas de actualización aproximadas."});
+        res.json({carpas:ids.size,reportes:total,counts,estimated,undated,ajuste,criterio:"Carpas únicas sin trabajos abiertos ni bajas; categorías por reporte reparado, no por cantidad exacta de piezas. Fechas históricas de actualización aproximadas."});
     } catch(error) {console.error("[informe]",error);res.status(500).json({error:"No se pudo calcular el informe"});}
 });
 
