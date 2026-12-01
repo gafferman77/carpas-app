@@ -91,12 +91,13 @@ app.post("/api/carpas/:rawId/reportes", async (req, res) => {
     const problemas = cleanList(req.body.problemas, /^(rotura|costura|cierre|piso|estructura|faltante|otro)$/);
     const detalle = cleanString(req.body.detalle);
     const foto = String(req.body.foto || "");
+    const bolsaCoincide = typeof req.body.bolsaCoincide === "boolean" ? req.body.bolsaCoincide : null;
     if (!carpaId) return res.status(400).json({ error: "Carpa inválida" });
     if (foto && (!/^data:image\/jpeg;base64,[a-z0-9+/=]+$/i.test(foto) || foto.length > 700000)) return res.status(400).json({ error: "La foto es demasiado grande o no es válida" });
     if (!puntos.length && !problemas.length && !detalle && !foto) return res.status(400).json({ error: "Marcá un daño, agregá una foto o escribí una observación" });
     try {
         const db = await ensureDb(); const now = new Date().toISOString();
-        const ref = await db.collection("carpasReportes").add({ carpaId, puntos, partes: puntos, problemas, detalle, foto, prioridad: "normal", estado: "pendiente", destino: "taller/estanteria", tallerNota: "", createdAt: now, updatedAt: now });
+        const ref = await db.collection("carpasReportes").add({ carpaId, puntos, partes: puntos, problemas, detalle, foto, bolsaCoincide, prioridad: "normal", estado: "pendiente", destino: "taller/estanteria", tallerNota: "", createdAt: now, updatedAt: now });
         await db.collection("carpas").doc(carpaId).set({ carpaId, updatedAt: now, hasPending: true }, { merge: true });
         res.json({ ok: true, reporteId: ref.id, carpaId });
     } catch (error) { console.error("[report-create]", error); res.status(500).json({ error: "No se pudo guardar el reporte" }); }
@@ -129,26 +130,7 @@ app.get("/api/taller/historial", async (req, res) => {
 });
 app.post("/api/taller/inicializar", async (req, res) => {
     if (!requireRole(req.body, "TALLER", res)) return;
-    const migrationId = "cierre-pendientes-previos-v11";
-    try {
-        const db = await ensureDb(); const marker = db.collection("sistemaCarpas").doc(migrationId); const done = await marker.get();
-        if (done.exists) return res.json({ ok: true, updated: 0, alreadyDone: true });
-        const snap = await db.collection("carpasReportes").limit(500).get();
-        const targets = snap.docs.filter((doc) => isPending(doc.data()));
-        const now = new Date().toISOString();
-        for (let start = 0; start < targets.length; start += 400) {
-            const batch = db.batch();
-            targets.slice(start, start + 400).forEach((doc) => batch.set(doc.ref, { estado: "reparada", destino: "campo", cierreGeneralV11: true, closedAt: now, updatedAt: now }, { merge: true }));
-            await batch.commit();
-        }
-        const carpas = [...new Set(targets.map((doc) => doc.data().carpaId).filter(Boolean))];
-        for (const carpaId of carpas) {
-            const reports = await db.collection("carpasReportes").where("carpaId", "==", carpaId).limit(200).get();
-            await db.collection("carpas").doc(carpaId).set({ hasPending: reports.docs.some((doc) => isPending(doc.data())), updatedAt: now }, { merge: true });
-        }
-        await marker.set({ completedAt: now, scope: "all-pending-at-first-run", updated: targets.length });
-        res.json({ ok: true, updated: targets.length, alreadyDone: false });
-    } catch (error) { console.error("[initial-reset]", error); res.status(500).json({ error: "No se pudo cerrar el historial anterior" }); }
+    res.json({ ok: true, updated: 0, alreadyDone: true });
 });
 app.patch("/api/reportes/:reportId", async (req, res) => {
     if (!requireRole(req.body, "TALLER", res)) return;
@@ -160,7 +142,7 @@ app.patch("/api/reportes/:reportId", async (req, res) => {
         const db = await ensureDb(); const ref = db.collection("carpasReportes").doc(cleanString(req.params.reportId, 160)); const before = await ref.get();
         if (!before.exists) return res.status(404).json({ error: "Reporte inexistente" });
         const now = new Date().toISOString();
-        await ref.set({ estado, destino, prioridad, tallerNota: cleanString(req.body.tallerNota), updatedAt: now }, { merge: true });
+        await ref.set({ estado, destino, prioridad, tallerNota: cleanString(req.body.tallerNota), closedAt: estado === "reparada" ? (before.data().estado === "reparada" && before.data().closedAt ? before.data().closedAt : now) : null, updatedAt: now }, { merge: true });
         const carpaId = before.data().carpaId; const snap = await db.collection("carpasReportes").where("carpaId", "==", carpaId).limit(200).get();
         const anyPending = snap.docs.some((doc) => doc.id === ref.id ? isPending({ ...doc.data(), estado }) : isPending(doc.data()));
         await db.collection("carpas").doc(carpaId).set({ hasPending: anyPending, updatedAt: now }, { merge: true });
@@ -195,6 +177,36 @@ app.get("/api/taller/estadisticas/:year", async (req, res) => {
         res.setHeader("Cache-Control","no-store");
         res.json(result);
     } catch (error) { console.error("[carpas-estadisticas-error]", error); res.status(500).json({error:"No se pudo calcular"}); }
+});
+
+app.get("/api/taller/informe", async (req, res) => {
+    if (!requireRole(req.query, "TALLER", res)) return;
+    const from = String(req.query.from || ""), to = String(req.query.to || "");
+    if ((from && !/^\d{4}-\d{2}-\d{2}$/.test(from)) || (to && !/^\d{4}-\d{2}-\d{2}$/.test(to)) || (from && to && from > to)) return res.status(400).json({error:"Período inválido"});
+    try {
+        const snap = await (await ensureDb()).collection("carpasReportes").select("carpaId","estado","destino","closedAt","updatedAt","cierreGeneralV11","problemas","puntos","partes","detalle","tallerNota").get();
+        const rows = snap.docs.map(d=>d.data());
+        const blocked = new Set(rows.filter(r=>isPending(r)||r.estado==="baja").map(r=>normalizeCarpaId(r.carpaId)));
+        const ids = new Set(); let total=0, estimated=0, undated=0;
+        const counts = {cierres:0,costuras:0,sobretechos:0,pisos:0,anclajes:0,otros:0};
+        for(const r of rows) {
+            if(r.estado!=="reparada" || r.cierreGeneralV11) continue;
+            const id=normalizeCarpaId(r.carpaId); if(!id) continue;
+            const d=new Date(dateValue(r.closedAt||r.updatedAt));
+            const valid=Number.isFinite(d.getTime());
+            if(!valid && (from||to)) {undated++;continue;}
+            const day=valid?new Intl.DateTimeFormat("sv-SE",{timeZone:"America/Argentina/Buenos_Aires",year:"numeric",month:"2-digit",day:"2-digit"}).format(d):"";
+            if((from&&day<from)||(to&&day>to)) continue;
+            total++; if(!r.closedAt) estimated++; if(!blocked.has(id)) ids.add(id);
+            const points=[...new Set([...(Array.isArray(r.puntos)?r.puntos:[]),...(Array.isArray(r.partes)?r.partes:[])])];
+            const words=[...(Array.isArray(r.problemas)?r.problemas:[]),r.detalle,r.tallerNota].filter(Boolean).join(" ").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
+            const flags={cierres:points.some(p=>p==="cuerpo_p6"||p==="cuerpo_p7")||/\b(cierres?|cremalleras?)\b/.test(words),costuras:/\bcosturas?\b/.test(words),sobretechos:points.some(p=>String(p).startsWith("sobretecho_"))||/\bsobretechos?\b/.test(words),pisos:/\bpisos?\b/.test(words),anclajes:/\b(anclajes?|refuerzos?|ojales?|tensores?)\b/.test(words)};
+            for(const [key,value] of Object.entries(flags)) if(value) counts[key]++;
+            if(!Object.values(flags).some(Boolean)) counts.otros++;
+        }
+        res.setHeader("Cache-Control","no-store");
+        res.json({carpas:ids.size,reportes:total,counts,estimated,undated,criterio:"Carpas únicas sin trabajos abiertos ni bajas; categorías por reporte reparado, no por cantidad exacta de piezas. Fechas históricas de actualización aproximadas."});
+    } catch(error) {console.error("[informe]",error);res.status(500).json({error:"No se pudo calcular el informe"});}
 });
 
 if (require.main === module) app.listen(PORT, () => console.log(`[carpas] http://localhost:${PORT}`));
