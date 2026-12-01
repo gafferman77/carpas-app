@@ -84,11 +84,25 @@
   function openAtp(id) { state.carpaId = id; $("#atpCarpa").textContent = id; show("atpView"); }
   $$("[data-problem], [data-point]").forEach(btn => btn.onclick = () => {
     btn.classList.toggle("selected");
+    if (btn.dataset.point) {
+      $("[data-ref-point]").filter(el=>el.dataset.refPoint===btn.dataset.point).forEach(el=>{el.classList.toggle("selected",btn.classList.contains("selected"));el.setAttribute("aria-pressed",String(btn.classList.contains("selected")));});
+    }
     if (btn.dataset.problem) {
       const count = $$("[data-problem].selected").length;
       $("#problemCount").textContent = count ? `${count} seleccionado${count === 1 ? "" : "s"}` : "Ninguno seleccionado";
     }
   });
+  $("[data-ref-point]").forEach(btn=>{btn.setAttribute("aria-pressed","false");btn.onclick=()=>{const point=$("[data-point]").find(el=>el.dataset.point===btn.dataset.refPoint);if(point)point.click();};});
+  const referenceCatalog=[["01","Ojal del sobretecho"],["02","Viento principal"],["04","Anclaje"],["05","Cierre vertical"],["06","Anclaje superior"],["07","Cierre vertical"],["08","Ojal delantero / trasero"],["09","Anclaje inferior · piso"]];
+  function renderWorkshopReferences(node,report){
+    const points=[...(report.puntos||[]),...(report.partes||[])];
+    const words=[...(report.problemas||[]),report.detalle||""].join(" ").toLowerCase();
+    if(!points.includes("cuerpo_p6")&&!points.includes("cuerpo_p7")&&!/cierre|cremallera/.test(words))return;
+    const figure=document.createElement("figure");figure.className="workshop-reference";
+    const img=document.createElement("img");img.src="/assets/ref-07.webp";img.alt="Referencia: cierre vertical";img.loading="lazy";
+    const caption=document.createElement("figcaption");caption.textContent="Referencia · Cierre vertical (no es foto del daño)";
+    figure.append(img,caption);$(".report-body",node).append(figure);
+  }
   function renderPhotos() {
     const box=$("#photoThumbs");box.replaceChildren();
     state.fotos.forEach((src,i)=>{const wrap=document.createElement("div"),img=document.createElement("img"),btn=document.createElement("button");img.src=src;img.alt="Foto del daño "+(i+1);btn.type="button";btn.textContent="Quitar";btn.onclick=()=>{state.fotos.splice(i,1);renderPhotos();};wrap.append(img,btn);box.append(wrap);});
@@ -216,6 +230,7 @@
       $(".bag-status", node).textContent = report.bolsaCoincide === true ? "Bolsa y carpa coinciden" : report.bolsaCoincide === false ? "IMPORTANTE: bolsa y carpa NO coinciden" : "Coincidencia de bolsa sin registrar";
       $(".bag-status", node).classList.toggle("bag-warning", report.bolsaCoincide === false);
       for (const src of (Array.isArray(report.fotos) ? report.fotos : report.foto ? [report.foto] : [])) { if(typeof src!=="string"||!/^data:image\/jpeg;base64,/i.test(src))continue; const img=document.createElement("img");img.src=src;img.alt="Foto del daño";img.loading="lazy";$(".report-photos",node).append(img); }
+      renderWorkshopReferences(node,report);
       $(".shop-priority", node).value = report.prioridad || "normal"; $(".state", node).value = status; $(".destination", node).value = report.destino || "taller/estanteria"; $(".shop-note", node).value = report.tallerNota || "";
       $(".save", node).onclick = async e => { const button = e.currentTarget; button.disabled = true; const result = await api(`/api/reportes/${encodeURIComponent(report.id)}`, json("PATCH", { role: "TALLER", key: state.key, prioridad: $(".shop-priority", article).value, estado: $(".state", article).value, destino: $(".destination", article).value, tallerNota: $(".shop-note", article).value })); button.disabled = false; if (result.error) return message($(".save-msg", article), result.error, "error"); message($(".save-msg", article), "Cambios guardados.", "success"); loadPending(); if (state.historyCarpa) loadCarpaSearch(state.historyCarpa); };
       container.appendChild(node);
