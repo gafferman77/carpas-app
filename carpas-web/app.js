@@ -3,7 +3,7 @@
   const $ = (s, root = document) => root.querySelector(s);
   const $$ = (s, root = document) => [...root.querySelectorAll(s)];
   const views = $$(".view");
-  const state = { role: "", key: "", carpaId: carpaFromPath(), historyCarpa: "", foto: "" };
+  const state = { role: "", key: "", carpaId: carpaFromPath(), historyCarpa: "", fotos: [] };
   const poleModels = {
     azul: {
       name: "Campinox azul",
@@ -89,32 +89,31 @@
       $("#problemCount").textContent = count ? `${count} seleccionado${count === 1 ? "" : "s"}` : "Ninguno seleccionado";
     }
   });
-  $("#photoBtn").onclick = () => $("#photoInput").click();
-  $("#photoInput").onchange = async event => {
-    const file = event.target.files[0];
-    if (!file) return;
-    message($("#atpMsg"), "Preparando foto…");
-    try {
-      state.foto = await compressPhoto(file);
-      $("#photoPreview img").src = state.foto;
-      $("#photoPreview").classList.remove("hidden");
-      message($("#atpMsg"), "Foto lista.", "success");
-    } catch (_) { message($("#atpMsg"), "No se pudo preparar la foto. Probá nuevamente.", "error"); }
+  function renderPhotos() {
+    const box=$("#photoThumbs");box.replaceChildren();
+    state.fotos.forEach((src,i)=>{const wrap=document.createElement("div"),img=document.createElement("img"),btn=document.createElement("button");img.src=src;img.alt="Foto del daño "+(i+1);btn.type="button";btn.textContent="Quitar";btn.onclick=()=>{state.fotos.splice(i,1);renderPhotos();};wrap.append(img,btn);box.append(wrap);});
+    $("#photoPreview").classList.toggle("hidden",!state.fotos.length);
+    $("#photoBtn").textContent="📷 Agregar foto ("+state.fotos.length+"/5)";
+    $("#photoBtn").disabled=state.fotos.length>=5;
+  }
+  $("#photoBtn").onclick=()=>$("#photoInput").click();
+  $("#photoInput").onchange=async event=>{
+    const files=[...event.target.files];event.target.value="";
+    $("#photoBtn").disabled=true;$("#sendReportBtn").disabled=true;
+    message($("#atpMsg"),"Preparando fotos…");
+    try{for(const file of files.slice(0,5-state.fotos.length))state.fotos.push(await compressPhoto(file));message($("#atpMsg"),"Fotos listas.","success");}catch(_){message($("#atpMsg"),"No se pudo preparar alguna foto.","error");}finally{renderPhotos();$("#sendReportBtn").disabled=false;}
   };
-  $("#removePhotoBtn").onclick = () => {
-    state.foto = ""; $("#photoInput").value = ""; $("#photoPreview").classList.add("hidden"); message($("#atpMsg"), "");
-  };
-  async function compressPhoto(file) {
-    const image = new Image(); image.src = URL.createObjectURL(file);
-    await image.decode();
-    const max = 1100; const scale = Math.min(1, max / Math.max(image.width, image.height));
-    const canvas = document.createElement("canvas"); canvas.width = Math.round(image.width * scale); canvas.height = Math.round(image.height * scale);
-    canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height); URL.revokeObjectURL(image.src);
-    return canvas.toDataURL("image/jpeg", 0.68);
+  $("#removePhotoBtn").onclick=()=>{state.fotos=[];renderPhotos();};
+  async function compressPhoto(file){
+    const image=new Image(),url=URL.createObjectURL(file);
+    try{image.src=url;await image.decode();const canvas=document.createElement("canvas");
+      for(const max of [1000,800,600,400,240]){const scale=Math.min(1,max/Math.max(image.width,image.height));canvas.width=Math.max(1,Math.round(image.width*scale));canvas.height=Math.max(1,Math.round(image.height*scale));canvas.getContext("2d").drawImage(image,0,0,canvas.width,canvas.height);for(const quality of [.72,.55,.4]){const data=canvas.toDataURL("image/jpeg",quality);if(data.length<=150000)return data;}}
+      throw Error("Foto demasiado grande");
+    }finally{URL.revokeObjectURL(url);}
   }
   $("#sendReportBtn").onclick = async () => {
     const match = $('input[name="bagMatch"]:checked'); if (!match) return message($("#atpMsg"), "Indicá si coincide la bolsa con la carpa.", "error");
-    const btn = $("#sendReportBtn"); const body = { bolsaCoincide: match.value === "yes", role: state.role, key: state.key, problemas: $$("[data-problem].selected").map(x => x.dataset.problem), puntos: $$("[data-point].selected").map(x => x.dataset.point), detalle: $("#detalle").value.trim(), foto: state.foto };
+    const btn = $("#sendReportBtn"); const body = { bolsaCoincide: match.value === "yes", role: state.role, key: state.key, problemas: $$("[data-problem].selected").map(x => x.dataset.problem), puntos: $$("[data-point].selected").map(x => x.dataset.point), detalle: $("#detalle").value.trim(), fotos: state.fotos };
     btn.disabled = true; btn.textContent = "Enviando…"; const data = await api(`/api/carpas/${state.carpaId}/reportes`, json("POST", body)); btn.disabled = false; btn.textContent = "Enviar al taller";
     if (data.error) return message($("#atpMsg"), data.error, "error");
     $("#atpView").innerHTML = `<div class="panel success-card"><span class="check">✓</span><h2>Reporte enviado</h2><p>El taller ya puede ver el parte de <strong>${data.carpaId}</strong> en su lista de pendientes.</p><button class="primary" id="finishBtn">Finalizar</button></div>`;
@@ -216,7 +215,7 @@
       $(".detail", node).textContent = report.detalle || "Sin observaciones."; $(".zones", node).textContent = `Zonas: ${(report.puntos || report.partes || []).map(pointLabel).join(", ") || "sin marcar"}${report.reportadoPor ? ` · Reportó: ${report.reportadoPor}` : ""}`;
       $(".bag-status", node).textContent = report.bolsaCoincide === true ? "Bolsa y carpa coinciden" : report.bolsaCoincide === false ? "IMPORTANTE: bolsa y carpa NO coinciden" : "Coincidencia de bolsa sin registrar";
       $(".bag-status", node).classList.toggle("bag-warning", report.bolsaCoincide === false);
-      if (report.foto) { $(".report-photo", node).src = report.foto; $(".report-photo", node).classList.remove("hidden"); }
+      for (const src of (Array.isArray(report.fotos) ? report.fotos : report.foto ? [report.foto] : [])) { if(typeof src!=="string"||!/^data:image\/jpeg;base64,/i.test(src))continue; const img=document.createElement("img");img.src=src;img.alt="Foto del daño";img.loading="lazy";$(".report-photos",node).append(img); }
       $(".shop-priority", node).value = report.prioridad || "normal"; $(".state", node).value = status; $(".destination", node).value = report.destino || "taller/estanteria"; $(".shop-note", node).value = report.tallerNota || "";
       $(".save", node).onclick = async e => { const button = e.currentTarget; button.disabled = true; const result = await api(`/api/reportes/${encodeURIComponent(report.id)}`, json("PATCH", { role: "TALLER", key: state.key, prioridad: $(".shop-priority", article).value, estado: $(".state", article).value, destino: $(".destination", article).value, tallerNota: $(".shop-note", article).value })); button.disabled = false; if (result.error) return message($(".save-msg", article), result.error, "error"); message($(".save-msg", article), "Cambios guardados.", "success"); loadPending(); if (state.historyCarpa) loadCarpaSearch(state.historyCarpa); };
       container.appendChild(node);
