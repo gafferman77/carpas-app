@@ -247,7 +247,13 @@
     const data = await api("/api/taller/informe?"+q);
     if(data.error) {out.textContent=data.error;return;}
     const labels={cierres:"Cierres",costuras:"Costuras",sobretechos:"Sobretechos",pisos:"Pisos",anclajes:"Anclajes y refuerzos",otros:"Otros"};
-    out.innerHTML = '<div class="informe-total"><span>REPARACIONES FINALIZADAS</span><strong>'+Number(data.reportes)+'</strong></div><h3>Detalle de reparaciones</h3><dl class="informe-counts">'+Object.entries(labels).map(([k,label])=>'<div><dt>'+label+'</dt><dd>'+Number(data.counts[k]||0)+'</dd></div>').join("")+'</dl><p>Carpas únicas sin pendientes ni bajas: '+Number(data.carpas)+'</p><p class="muted">'+escapeHtml('Cada reporte en estado Reparada cuenta una vez, aunque la misma carpa tenga otros ingresos o pendientes. Se excluyen cierres administrativos. Las categorías son por reporte, no por cantidad de piezas. Fechas históricas de actualización aproximadas.')+'</p><p class="muted">Reportes con fecha estimada: '+Number(data.estimated)+' · Sin fecha excluidos del período: '+Number(data.undated)+'</p>';
+    const full2026 = $("#informeFrom").value === "2026-01-01" && $("#informeTo").value === "2026-12-31";
+    const adjustment = data.ajuste;
+    const adjusted = full2026 && adjustment;
+    const headline = adjusted ? "REPARACIONES FINALIZADAS · 2026" : "REPORTES REPARADOS DEL PERÍODO";
+    const primaryTotal = adjusted ? adjustment.anual2026 : data.reportes;
+    const historical = adjustment ? '<p><strong>Histórico ajustado: '+Number(adjustment.historico)+'</strong></p><p class="muted">Base manual al 01/12/2026: 129 históricas (229 menos 100 por pruebas) y 67 en 2026. Las nuevas reparaciones con fecha de cierre confirmada se suman automáticamente. El ajuste anual solo se aplica al año 2026 completo; otros períodos muestran registros sin ajustar. El detalle por categoría no está ajustado.</p>' : '';
+    out.innerHTML = '<div class="informe-total"><span>'+headline+'</span><strong>'+Number(primaryTotal)+'</strong></div>'+historical+'<h3>Detalle de reparaciones (registros sin ajustar)</h3><dl class="informe-counts">'+Object.entries(labels).map(([k,label])=>'<div><dt>'+label+'</dt><dd>'+Number(data.counts[k]||0)+'</dd></div>').join("")+'</dl><p>Carpas únicas sin pendientes ni bajas: '+Number(data.carpas)+'</p><p class="muted">'+escapeHtml('Cada reporte en estado Reparada cuenta una vez, aunque la misma carpa tenga otros ingresos o pendientes. Se excluyen cierres administrativos. Las categorías son por reporte, no por cantidad de piezas. Fechas históricas de actualización aproximadas.')+'</p><p class="muted">Reportes con fecha estimada: '+Number(data.estimated)+' · Sin fecha excluidos del período: '+Number(data.undated)+'</p>';
     $("#informePrint").disabled=false;
   }
   const currentYear = new Intl.DateTimeFormat("en",{year:"numeric",timeZone:"America/Argentina/Buenos_Aires"}).format(new Date());
