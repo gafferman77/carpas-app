@@ -236,6 +236,9 @@
     out.innerHTML = '<div class="informe-total"><span>CARPAS COMPLETAMENTE REPARADAS</span><strong>'+Number(data.carpas)+'</strong></div><h3>Detalle de reparaciones</h3><dl class="informe-counts">'+Object.entries(labels).map(([k,label])=>'<div><dt>'+label+'</dt><dd>'+Number(data.counts[k]||0)+'</dd></div>').join("")+'</dl><p>Reportes reparados: '+Number(data.reportes)+'</p><p class="muted">'+escapeHtml(data.criterio)+'</p><p class="muted">Reportes con fecha estimada: '+Number(data.estimated)+' · Sin fecha excluidos del período: '+Number(data.undated)+'</p>';
     $("#informePrint").disabled=false;
   }
+  const currentYear = new Intl.DateTimeFormat("en",{year:"numeric",timeZone:"America/Argentina/Buenos_Aires"}).format(new Date());
+  $("#informeFrom").value = currentYear+"-01-01";
+  $("#informeTo").value = currentYear+"-12-31";
   $("#informeRefresh").onclick=loadInforme;
   $("#informePrint").onclick=()=>window.print();
   buildPoleLibrary();
