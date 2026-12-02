@@ -206,14 +206,37 @@
     $("#pendingCount").textContent = data.total; renderReports($("#pendingList"), data.reportes, "No hay reparaciones pendientes.");
   }
   async function loadCarpaSearch(id) {
-    state.historyCarpa = id; $("#searchResultList").innerHTML = '<div class="empty">Cargando ficha…</div>';
+    const previous = $("#carpaHistoryDetails");
+    const keepOpen = state.historyCarpa === id && previous && previous.open;
+    state.historyCarpa = id;
+    const result = $("#searchResultList");
+    result.innerHTML = '<div class="empty">Cargando ficha…</div>';
+    const indicator = $("#carpaStatus");
+    indicator.classList.add("hidden");
     const data = await api(`/api/carpas/${id}/reportes?role=TALLER&key=${encodeURIComponent(state.key)}`);
-    if (data.error) return renderReports($("#searchResultList"), [], data.error);
-    const indicator = $("#carpaStatus"); indicator.classList.remove("hidden", "pending", "repaired", "empty");
-    if (data.pendientes > 0) { indicator.classList.add("pending"); $("strong", indicator).textContent = `${id} · PENDIENTE`; }
-    else if (data.total > 0) { indicator.classList.add("repaired"); $("strong", indicator).textContent = `${id} · ARREGLADA`; }
+    if (state.historyCarpa !== id) return;
+    if (data.error) return renderReports(result, [], data.error);
+    const reports = Array.isArray(data.reportes) ? data.reportes : [];
+    const statusOf = report => report.estado || (report.destino === "campo" ? "reparada" : "pendiente");
+    const pending = reports.filter(report => ["pendiente","en_reparacion"].includes(statusOf(report)));
+    const history = reports.filter(report => !["pendiente","en_reparacion"].includes(statusOf(report)));
+    indicator.classList.remove("hidden", "pending", "repaired", "empty");
+    if (pending.length) { indicator.classList.add("pending"); $("strong", indicator).textContent = `${id} · PENDIENTE`; }
+    else if (reports.some(report => statusOf(report) === "baja")) { indicator.classList.add("empty"); $("strong", indicator).textContent = `${id} · SIN PENDIENTES (VER BAJAS EN HISTORIAL)`; }
+    else if (reports.length) { indicator.classList.add("repaired"); $("strong", indicator).textContent = `${id} · SIN PENDIENTES`; }
     else { indicator.classList.add("empty"); $("strong", indicator).textContent = `${id} · SIN REPORTES`; }
-    renderReports($("#searchResultList"), data.reportes, `${id} todavía no tiene reportes.`);
+    result.replaceChildren();
+    const heading = document.createElement("h3"); heading.textContent = "Trabajos pendientes (" + pending.length + ")";
+    const current = document.createElement("div"); current.className = "report-list";
+    result.append(heading, current);
+    renderReports(current, pending, "Esta carpa no tiene trabajos pendientes.");
+    const details = document.createElement("details"); details.id = "carpaHistoryDetails"; details.className = "panel"; details.open = Boolean(keepOpen);
+    const summary = document.createElement("summary"); summary.textContent = "Historial de esta carpa (" + history.length + ")";
+    const historyList = document.createElement("div"); historyList.className = "report-list"; historyList.style.marginTop = "12px";
+    details.append(summary, historyList); result.append(details);
+    let rendered = false;
+    const showHistory = () => { if (details.open && !rendered) { rendered = true; renderReports(historyList, history, "Todavía no hay trabajos anteriores."); } };
+    details.addEventListener("toggle", showHistory); showHistory();
   }
   async function loadAllHistory() {
     $("#historyList").innerHTML = '<div class="empty">Cargando historial…</div>';
